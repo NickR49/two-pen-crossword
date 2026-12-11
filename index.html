@@ -222,8 +222,9 @@ dialog textarea{min-height:120px;font-size:14px;resize:vertical}
   <h3>Change puzzle</h3>
   <p>This replaces the board for everyone in the room.</p>
   <div class="pzlist" id="pzlist"></div>
-  <label for="file">Open a puzzle file (.puz or .ipuz)</label>
-  <input id="file" type="file" accept=".puz,.ipuz,.json">
+  <label for="file">Open a puzzle file (.puz, .ipuz, or a saved Guardian crossword page)</label>
+  <input id="file" type="file" accept=".puz,.ipuz,.json,.html,.htm">
+  <p class="note">For a Guardian crossword, open it on theguardian.com, save the page (Ctrl+S, or ⌘S on a Mac), then choose the saved .html file here. It loads only for the people in this room.</p>
   <label for="own">Or make your own: one answer and clue per line</label>
   <textarea id="own" placeholder="KAYAK - Boat that reads the same both ways&#10;OWL - Night bird"></textarea>
   <div class="err" id="pzerr"></div>
@@ -610,7 +611,9 @@ $('build').onclick=function(){
 };
 $('file').addEventListener('change',function(){
   var f=this.files[0]; if(!f) return; var rd=new FileReader(); var inp=this;
-  rd.onload=function(){ try{ usePuzzle(/\.puz$/i.test(f.name)?parsePuz(new Uint8Array(rd.result),f.name):parseIpuz(new TextDecoder().decode(rd.result),f.name)); }
+  rd.onload=function(){ try{ var txt=/\.puz$/i.test(f.name)?'':new TextDecoder().decode(rd.result);
+      usePuzzle(/\.puz$/i.test(f.name)?parsePuz(new Uint8Array(rd.result),f.name)
+        :(/\.html?$/i.test(f.name)||/^\s*<(!doctype|html)/i.test(txt))?parseGuardian(txt,f.name):parseIpuz(txt,f.name)); }
     catch(e){ $('pzerr').textContent='Could not open that file: '+e.message; } inp.value=''; };
   rd.readAsArrayBuffer(f);
 });
@@ -623,6 +626,26 @@ function parsePuz(b,name){
   var dec=new TextDecoder('windows-1252'), p=off+0x34, sol=dec.decode(b.subarray(p,p+w*h)).toUpperCase().replace(/[.:]/g,'#'); p+=2*w*h;
   var strs=[]; while(strs.length<nc+3&&p<b.length){ var e=p; while(e<b.length&&b[e]!==0) e++; strs.push(dec.decode(b.subarray(p,e))); p=e+1; }
   return {id:'puz-'+rid(5), title:strs[0]||name.replace(/\.puz$/i,''), by:strs[1]||'', w:w, h:h, sol:sol, list:strs.slice(3,3+nc)};
+}
+// A crossword page saved from theguardian.com: the puzzle is JSON in the props of <gu-island name="CrosswordComponent">.
+function parseGuardian(text,name){
+  var doc=new DOMParser().parseFromString(text,'text/html'), d=null;
+  var isl=doc.querySelector('gu-island[name="CrosswordComponent"]');
+  if(isl) try{ var pr=JSON.parse(isl.getAttribute('props')); d=pr.data||pr.crossword||pr; }catch(e){}
+  if(!d||!Array.isArray(d.entries)){ var dc=doc.querySelector('[data-crossword-data]'); if(dc) try{ d=JSON.parse(dc.getAttribute('data-crossword-data')); }catch(e){} }
+  if(!d||!Array.isArray(d.entries)||!d.dimensions) throw new Error('no Guardian crossword found in that page. Save the crossword\u2019s own page, not the list of crosswords.');
+  var w=+d.dimensions.cols, h=+d.dimensions.rows;
+  if(!(w>1&&h>1&&w<=25&&h<=25)) throw new Error('grid size not supported.');
+  var g=new Array(w*h).fill('#'), num={A:{},D:{}};
+  var plain=function(t){ return (new DOMParser().parseFromString(String(t||''),'text/html').body.textContent||'').trim(); };
+  d.entries.forEach(function(e){
+    var sol=String(e.solution||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+    if(!sol) throw new Error('its answers aren\u2019t in the page yet. Prize crosswords only include them after the solution date.');
+    var ac=e.direction==='across', x0=+e.position.x, y0=+e.position.y;
+    for(var k=0;k<e.length;k++){ var x=x0+(ac?k:0), y=y0+(ac?0:k); if(x>=0&&y>=0&&x<w&&y<h) g[y*w+x]=sol[k]||'?'; }
+    num[ac?'A':'D'][e.number]=plain(e.clue);
+  });
+  return {id:'guardian-'+(d.id||rid(5)).toString().replace(/[^a-z0-9-]/gi,'-'), title:plain(d.name)||'Guardian crossword', by:'The Guardian', w:w, h:h, sol:g.join(''), num:num};
 }
 function parseIpuz(text,name){
   var j=JSON.parse(text.replace(/^\s*ipuz\(|\)\s*;?\s*$/g,'')); if(!j.solution||!j.dimensions) throw new Error('it has no solution grid.');
